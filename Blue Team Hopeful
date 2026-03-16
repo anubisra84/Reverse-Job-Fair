@@ -1,0 +1,106 @@
+###############################################################
+# BLUE TEAM MASTER SETUP - REVERSE JOB FAIR
+# Target: Ubuntu System & Web Application Hardening
+###############################################################
+
+# --- STEP 1: INITIAL SYSTEM HARDENING (The Foundation) ---
+# Update and clean the system
+sudo apt update && sudo apt upgrade -y
+
+# Install Security Tools: Lynis (Audit), Fail2Ban (Brute Force)
+sudo apt update && sudo apt install lynis fail2ban -y
+
+
+# Run an initial audit to show the "Before" score (Visual for recruiters)
+sudo lynis audit system
+
+# --- STEP 2: NETWORK LOCKDOWN ---
+# Close all ports except for the Web App and SSH
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 80/tcp     # HTTP
+sudo ufw allow 443/tcp    # HTTPS
+sudo ufw allow 22/tcp     # SSH (Optional - remove if not needed)
+sudo ufw enable
+
+# Disable IPv6 to reduce attack surface
+sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
+
+# --- STEP 3: WEB APPLICATION DEFENSE (BunkerWeb WAF) ---
+# If using Docker for the app protection:
+sudo apt install docker.io -y
+sudo systemctl enable --now docker
+
+# Pull and run BunkerWeb to protect your specific app/website
+# (Adjust BACKEND_ADDRESS/PORT to match your app's local setup)
+docker run -d \
+    --name bunkerweb \
+    -p 80:8080 \
+    -e BACKEND_ADDRESS=127.0.0.1 \
+    -e BACKEND_PORT=5000 \
+    -e FEATURE_MODSECURITY=yes \
+    -e FEATURE_ANTIBOT=yes \
+    bunkerity/bunkerweb
+
+# --- STEP 4: MONITORING & DETECTION (The "Eyes") ---
+# Start a live log view to show traffic/attacks during the fair
+# (Keep this terminal window open for the audience to see)
+sudo tail -f /var/log/nginx/access.log | grep --color -E "GET|POST|union|select|alert"
+
+# --- STEP 5: FILE INTEGRITY ---
+# Ensure web files are owned by the service, not root
+sudo chown -R www-data:www-data /var/www/html
+sudo chmod -R 755 /var/www/html
+
+###############################################################
+# DEMO MODE: KILL SWITCHES (To show the hack working)
+###############################################################
+
+# --- COMMANDS TO DISABLE DEFENSES (Run these first for Red Team) ---
+# sudo ufw disable
+# sudo systemctl stop fail2ban
+# docker stop bunkerweb
+
+# --- COMMANDS TO RESTORE DEFENSES (Run these to block Red Team) ---
+# sudo ufw enable
+# sudo systemctl start fail2ban
+# docker start bunkerweb
+
+# --- STEP 4.1: WAZUH AGENT INSTALLATION ---
+# 1. Install the GPG key and the repository
+curl -s https://packages.wazuh.com/key/GPG-KEY-WAZUH | gpg --dearmor | sudo tee /usr/share/keyrings/wazuh.gpg > /dev/null
+echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee -a /etc/apt/sources.list.d/wazuh.list
+
+# 2. Update and install the agent
+sudo apt update
+sudo apt install wazuh-agent -y
+
+# 3. Configure the Agent (Replace 'MANAGER_IP' with your actual Manager's IP)
+# If you don't have a manager IP yet, you can skip this until the event
+sudo WAZUH_MANAGER='MANAGER_IP' apt install wazuh-agent -y
+
+# 4. Start the Agent
+sudo systemctl daemon-reload
+sudo systemctl enable wazuh-agent
+sudo systemctl start wazuh-agent
+
+# --- TO DISABLE WAZUH (Stop reporting logs) ---
+# sudo systemctl stop wazuh-agent
+
+# --- TO RESTORE WAZUH (Start reporting logs) ---
+# sudo systemctl start wazuh-agent
+
+# This fixes the Windows-to-Linux line ending issue instantly
+sed -i 's/\r$//' Setup.sh
+
+git clone https://github.com/coffeehouser/Cougars.git ~/cougars-site
+# Launch the WAF container
+sudo docker run -d \
+       --name bunkerweb-waf \
+       -p 80:8080 \
+       -v ~/cougars-site:/var/www/html \
+       -e REMOTE_PHP=off \
+       -e AUTOCONF=yes \
+       -e SERVER_NAME=192.168.140.10 \
+       bunkerity/bunkerweb
